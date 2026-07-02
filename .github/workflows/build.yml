@@ -55,9 +55,11 @@ jobs:
             target: aarch64-apple-darwin
             artifact: btsnoop-adb-aarch64-apple-darwin
 
-          # macOS Intel (x86_64)
+          # macOS Intel (x86_64) — cross-compiled on Apple Silicon runner.
+          # macos-13 (Intel runner) was retired by GitHub; macos-latest (M-series)
+          # can cross-compile to x86_64-apple-darwin natively via Rust's linker.
           - name: macOS-x86_64
-            os: macos-13              # macos-13 is Intel
+            os: macos-latest
             target: x86_64-apple-darwin
             artifact: btsnoop-adb-x86_64-apple-darwin
 
