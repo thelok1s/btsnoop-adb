@@ -1,0 +1,115 @@
+name: Update Homebrew Tap
+
+# Triggered automatically when a GitHub Release is published
+# (i.e. after the "Build & Release" workflow completes on a v* tag).
+on:
+  release:
+    types: [published]
+
+jobs:
+  update-tap:
+    name: Update formula in homebrew-btsnoop-adb
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Extract version from tag
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        # GITHUB_REF_NAME is e.g. "v0.1.0" → strips the leading "v"
+
+      - name: Download macOS binaries
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          BASE="https://github.com/${{ github.repository }}/releases/download/${TAG}"
+          curl -fsSL -o arm64  "${BASE}/btsnoop-adb-aarch64-apple-darwin"
+          curl -fsSL -o x86_64 "${BASE}/btsnoop-adb-x86_64-apple-darwin"
+
+      - name: Compute SHA256 checksums
+        id: sha
+        run: |
+          ARM64=$(sha256sum arm64  | awk '{print $1}')
+          X8664=$(sha256sum x86_64 | awk '{print $1}')
+          echo "arm64=${ARM64}"   >> "$GITHUB_OUTPUT"
+          echo "x86_64=${X8664}" >> "$GITHUB_OUTPUT"
+          echo "arm64  : ${ARM64}"
+          echo "x86_64 : ${X8664}"
+
+      - name: Checkout tap repository
+        uses: actions/checkout@v4
+        with:
+          repository: thelok1s/homebrew-btsnoop-adb
+          token: ${{ secrets.TAP_GITHUB_TOKEN }}
+          path: tap
+
+      - name: Update formula
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SHA_ARM64: ${{ steps.sha.outputs.arm64 }}
+          SHA_X8664: ${{ steps.sha.outputs.x86_64 }}
+        run: |
+          FORMULA="tap/Formula/btsnoop-adb.rb"
+
+          # Update version
+          sed -i "s/version \".*\"/version \"${VERSION}\"/" "${FORMULA}"
+
+          # Update ARM64 sha256 (line after the arm64 url line)
+          # Strategy: replace PLACEHOLDER or previous sha256 on the arm64 block
+          python3 - <<'PYEOF'
+          import re, os
+
+          path = os.environ["FORMULA"]
+          with open(path) as f:
+              content = f.read()
+
+          arm64_sha  = os.environ["SHA_ARM64"]
+          x86_64_sha = os.environ["SHA_X8664"]
+          version    = os.environ["VERSION"]
+
+          # Replace version
+          content = re.sub(r'version "[^"]*"', f'version "{version}"', content)
+
+          # Replace sha256 in arm64 block
+          content = re.sub(
+              r'(on_arm do.*?sha256 ")[^"]*(")',
+              lambda m: m.group(0).replace(m.group(0),
+                  m.group(0)[:m.start(0)-m.start(0)] +
+                  re.sub(r'sha256 "[^"]*"', f'sha256 "{arm64_sha}"', m.group(0))),
+              content, flags=re.DOTALL
+          )
+
+          # Simpler: replace all sha256 occurrences by position
+          # Use a two-pass approach keyed on the surrounding url line
+          def replace_sha(text, marker_fragment, new_sha):
+              lines = text.splitlines(keepends=True)
+              in_block = False
+              replaced = False
+              result = []
+              for line in lines:
+                  if marker_fragment in line:
+                      in_block = True
+                  if in_block and not replaced and re.match(r'\s*sha256 "', line):
+                      line = re.sub(r'sha256 "[^"]*"', f'sha256 "{new_sha}"', line)
+                      in_block = False
+                      replaced = True
+                  result.append(line)
+              return "".join(result)
+
+          content = replace_sha(content, "aarch64-apple-darwin", arm64_sha)
+          content = replace_sha(content, "x86_64-apple-darwin",  x86_64_sha)
+
+          with open(path, "w") as f:
+              f.write(content)
+
+          print("Updated formula:")
+          print(content)
+          PYEOF
+
+      - name: Commit and push updated formula
+        run: |
+          cd tap
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add Formula/btsnoop-adb.rb
+          git diff --cached --quiet && echo "No changes" && exit 0
+          git commit -m "chore: update formula to v${{ steps.version.outputs.version }}"
+          git push
