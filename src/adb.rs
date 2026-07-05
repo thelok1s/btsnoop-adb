@@ -1,8 +1,11 @@
 //! adb.rs — ADB shell reader for the Android btsnoop_hci log.
 //!
 //! Strategy:
-//!   1. Run `adb [-s <serial>] shell su -c "cat <path>"` with stdout piped.
-//!   2. If `--no-su` is set, run `adb shell cat <path>` instead.
+//!   1. Run `adb [-s <serial>] shell su -c "tail -c +1 -f <path>"` with stdout piped.
+//!      `tail -c +1 -f` reads the whole file from the start, then blocks and streams
+//!      new bytes as the Bluetooth stack appends packets — exactly what we need for
+//!      live Wireshark capture.  Plain `cat` would read to EOF and exit.
+//!   2. If `--no-su` is set, skip `su -c` (device running adb as root).
 //!   3. If the first snoop path fails (returns no magic bytes), try the fallback.
 
 use std::io::{BufReader, Read};
@@ -71,16 +74,28 @@ impl Drop for AdbReader {
     }
 }
 
-/// Build the shell command string to stream the btsnoop log.
+/// Build the shell command string to live-stream the btsnoop log.
+///
+/// We use `tail -c +1 -f` rather than `cat` because:
+/// - `-c +1`  — start from byte 1 (the very beginning of the file), so the
+///              btsnoop file header and all historical packets are included.
+/// - `-f`     — *follow* the file; keep reading and forwarding new bytes as
+///              the Android Bluetooth stack appends fresh HCI packets.
+///
+/// `cat` would reach EOF and exit, delivering only already-captured packets
+/// and giving Wireshark no live data.
 fn build_shell_cmd(path: &str, use_su: bool) -> String {
+    // Android btsnoop paths never contain spaces or special shell characters,
+    // so no quoting around `path` is needed inside the su -c argument.
+    // The su -c '...' form is single-quoted from the outer shell's perspective,
+    // which is exactly the quoting layer adb shell uses.
     if use_su {
-        // `su -c` for rooted devices running adb as shell user
-        format!("su -c 'cat {path}'")
+        format!("su -c 'tail -c +1 -f {path}'")
     } else {
-        // `adb root` flow or devices where adb already runs as root
-        format!("cat {path}")
+        format!("tail -c +1 -f {path}")
     }
 }
+
 
 /// Probe whether a given path exists on the device by reading the first 8 bytes.
 ///

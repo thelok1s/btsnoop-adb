@@ -98,7 +98,7 @@ fn main() -> Result<()> {
 
     // ── 2. Spawn the ADB reader ───────────────────────────────────────────────
     eprintln!(
-        "[btsnoop-adb] Starting: adb shell{} cat {snoop_path}",
+        "[btsnoop-adb] Starting: adb shell{} tail -c +1 -f {snoop_path}",
         if use_su { " su -c" } else { "" }
     );
     let adb_reader = AdbReader::spawn(args.device.as_deref(), Some(&snoop_path), use_su)

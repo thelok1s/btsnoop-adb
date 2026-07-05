@@ -1,6 +1,6 @@
 [package]
 name = "btsnoop-adb"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Stream Android Bluetooth HCI snoop log via ADB into Wireshark"
 authors = []
